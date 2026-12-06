@@ -2,7 +2,7 @@
 
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { X, Plus, Trash2, Loader2 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
 import {
@@ -129,6 +129,9 @@ export default function AddTrainingPlanModal({
   const [showDropdownForId, setShowDropdownForId] = useState<string | null>(
     null,
   );
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
+  const suggestionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const skipNextDebounceRef = useRef(false);
   const [fallbackExerciseId, setFallbackExerciseId] = useState("6988ff7ffd965df20288901c");
 
   const newName = normalizeStr(traingPlanName);
@@ -215,8 +218,21 @@ export default function AddTrainingPlanModal({
     value: any,
   ) => {
     setExercises((prev) =>
-      prev.map((ex) => (ex.id === id ? { ...ex, [field]: value } : ex)),
+      prev.map((ex) => {
+        if (ex.id !== id) return ex;
+        if (field === "exerciseName") {
+          return { ...ex, exerciseName: value, dbId: "", exerciseId: "" };
+        }
+        return { ...ex, [field]: value };
+      }),
     );
+
+    if (field === "exerciseName") {
+      setActiveExerciseId(id);
+      setShowDropdownForId(id);
+      setSearchTerm(String(value));
+      setHighlightedIndex(-1);
+    }
   };
 
   const handleSetDetailChange = (
@@ -263,8 +279,10 @@ export default function AddTrainingPlanModal({
   const handleExerciseFocus = (id: string) => {
     setActiveExerciseId(id);
     setShowDropdownForId(id);
+    setHighlightedIndex(-1);
 
     const currentName = exercises.find((ex) => ex.id === id)?.exerciseName || "";
+    skipNextDebounceRef.current = true;
     setSearchTerm(currentName);
 
     setIsSearching(true);
@@ -302,6 +320,49 @@ export default function AddTrainingPlanModal({
       ),
     );
     setShowDropdownForId(null);
+    setHighlightedIndex(-1);
+  };
+
+  const handleExerciseKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    exerciseId: string,
+  ) => {
+    if (showDropdownForId !== exerciseId) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        handleExerciseFocus(exerciseId);
+      }
+      return;
+    }
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (exerciseSuggestions.length === 0) return;
+      setHighlightedIndex((prev) =>
+        prev < exerciseSuggestions.length - 1 ? prev + 1 : 0,
+      );
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (exerciseSuggestions.length === 0) return;
+      setHighlightedIndex((prev) =>
+        prev > 0 ? prev - 1 : exerciseSuggestions.length - 1,
+      );
+    } else if (e.key === "Enter") {
+      if (
+        highlightedIndex >= 0 &&
+        highlightedIndex < exerciseSuggestions.length
+      ) {
+        e.preventDefault();
+        handleSelectExerciseSuggestion(
+          exerciseId,
+          exerciseSuggestions[highlightedIndex],
+        );
+      }
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setShowDropdownForId(null);
+      setHighlightedIndex(-1);
+    }
   };
 
   const handleSave = () => {
@@ -330,23 +391,26 @@ export default function AddTrainingPlanModal({
   };
 
   useEffect(() => {
-    const query = searchTerm.trim();
-    if (!query || query.length < 2) {
+    if (!showDropdownForId) return;
+    if (skipNextDebounceRef.current) {
+      skipNextDebounceRef.current = false;
       return;
     }
 
+    const query = searchTerm.trim();
     const handler = setTimeout(() => {
       setIsSearching(true);
       dispatch(
         getAllExercises({
           page: 1,
-          limit: 10,
+          limit: 20,
           search: query,
         }),
       )
         .unwrap()
         .then((res) => {
-          setExerciseSuggestions(res.exercises);
+          setExerciseSuggestions(res.exercises || []);
+          setHighlightedIndex(-1);
         })
         .catch(() => {
           setExerciseSuggestions([]);
@@ -357,7 +421,15 @@ export default function AddTrainingPlanModal({
     }, 300);
 
     return () => clearTimeout(handler);
-  }, [dispatch, searchTerm]);
+  }, [dispatch, searchTerm, showDropdownForId]);
+
+  useEffect(() => {
+    if (highlightedIndex >= 0 && showDropdownForId) {
+      suggestionRefs.current[highlightedIndex]?.scrollIntoView({
+        block: "nearest",
+      });
+    }
+  }, [highlightedIndex, showDropdownForId]);
 
   if (!open) return null;
 
@@ -459,6 +531,13 @@ export default function AddTrainingPlanModal({
                           )
                         }
                         onFocus={() => handleExerciseFocus(exercise.id)}
+                        onBlur={() => {
+                          setShowDropdownForId((prev) =>
+                            prev === exercise.id ? null : prev,
+                          );
+                          setHighlightedIndex(-1);
+                        }}
+                        onKeyDown={(e) => handleExerciseKeyDown(e, exercise.id)}
                         className="w-full bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg pl-4 pr-12 py-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-emerald-500"
                         autoComplete="off"
                       />
@@ -470,17 +549,26 @@ export default function AddTrainingPlanModal({
                             </div>
                           )}
                           {!isSearching &&
-                            exerciseSuggestions.map((item) => (
+                            exerciseSuggestions.map((item, idx) => (
                               <button
                                 key={item._id}
+                                ref={(el) => {
+                                  suggestionRefs.current[idx] = el;
+                                }}
                                 type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onMouseEnter={() => setHighlightedIndex(idx)}
                                 onClick={() =>
                                   handleSelectExerciseSuggestion(
                                     exercise.id,
                                     item,
                                   )
                                 }
-                                className="w-full text-left px-3 py-2 hover:bg-[#2a2a2a] text-sm"
+                                className={`w-full text-left px-3 py-2 text-sm transition-colors ${
+                                  highlightedIndex === idx
+                                    ? "bg-[#2a2a2a]"
+                                    : "hover:bg-[#2a2a2a]"
+                                }`}
                               >
                                 <div className="text-white">{item.name}</div>
                                 {item.musal && (
