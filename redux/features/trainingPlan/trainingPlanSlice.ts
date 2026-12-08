@@ -218,12 +218,9 @@ const trainingPlanSlice = createSlice({
             .addCase(reorderTrainingPlan.rejected, (state, action) => {
                 state.error = action.payload as string;
             })
-            // Reorder Exercises
+            // Reorder Exercises (errors are handled locally in TrainingPlanPreview with fallback)
             .addCase(reorderExercises.pending, (state) => {
                 state.error = null;
-            })
-            .addCase(reorderExercises.rejected, (state, action) => {
-                state.error = action.payload as string;
             });
     },
 });
