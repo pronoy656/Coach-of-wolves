@@ -374,8 +374,8 @@ export default function AddTrainingPlanModal({
         exerciseId: ex.dbId || ex.exerciseId || fallbackExerciseId,
         exerciseSets: (ex.exerciseSets || []).map((sd) => ({
           sets: String(sd.sets || "1"),
-          repRange: String(sd.repRange || "").trim(),
-          rir: String(sd.rir || "").trim(),
+          repRange: String(sd.repRange || "").trim() || "-",
+          rir: String(sd.rir || "").trim() || "-",
         })),
       }));
 

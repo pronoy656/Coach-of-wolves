@@ -1,10 +1,10 @@
 import { Pencil, Trash2, GripVertical } from "lucide-react";
-import { TrainingPlan, BackendExercise } from "@/redux/features/trainingPlan/trainingPlanType";
-import { useSortable, SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { TrainingPlan, BackendExercise, TrainingPlanFormData } from "@/redux/features/trainingPlan/trainingPlanType";
+import { useSortable, SortableContext, verticalListSortingStrategy, arrayMove } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent } from "@dnd-kit/core";
 import { useAppDispatch, useAppSelector } from "@/redux/hooks";
-import { reorderExercisesLocally, reorderExercises, fetchTrainingPlans } from "@/redux/features/trainingPlan/trainingPlanSlice";
+import { reorderExercisesLocally, reorderExercises, updateTrainingPlan, fetchTrainingPlans } from "@/redux/features/trainingPlan/trainingPlanSlice";
 import toast from "react-hot-toast";
 
 const translations = {
@@ -79,6 +79,8 @@ export default function TrainingPlanPreview({
       const newIndex = plan.exercise.findIndex((ex) => ex._id === over.id);
 
       if (oldIndex !== -1 && newIndex !== -1) {
+        const reorderedExercises = arrayMove(plan.exercise, oldIndex, newIndex);
+
         // Optimistic Update
         dispatch(reorderExercisesLocally({ planId: plan._id, oldIndex, newIndex }));
 
@@ -95,10 +97,47 @@ export default function TrainingPlanPreview({
             // Silently re-fetch to sync with backend
             dispatch(fetchTrainingPlans(athleteId));
           })
-          .catch((err) => {
-            toast.error("Exercise reordering failed.");
-            // Re-fetch to restore state
-            dispatch(fetchTrainingPlans(athleteId));
+          .catch(async (err) => {
+            // Fallback for legacy plans with empty repRange/rir that fail backend plan.save() validation
+            const fallbackExercises: BackendExercise[] = reorderedExercises.map((ex) => ({
+              exerciseName: ex.exerciseName,
+              excerciseNote: ex.excerciseNote || "",
+              exerciseId: ex.exerciseId || plan.exerciseId,
+              exerciseSets: (ex.exerciseSets || []).map((sd) => ({
+                sets: String(sd.sets || "1"),
+                repRange: String(sd.repRange || "").trim() || "-",
+                rir: String(sd.rir || "").trim() || "-",
+              })),
+            }));
+
+            const fallbackPayload: TrainingPlanFormData = {
+              traingPlanName: plan.traingPlanName,
+              exerciseId: plan.exerciseId,
+              dificulty: plan.dificulty || "Beginner",
+              comment: plan.comment || "",
+              exercise: fallbackExercises,
+            };
+
+            try {
+              await dispatch(
+                updateTrainingPlan({
+                  athleteId,
+                  planId: plan._id,
+                  data: fallbackPayload,
+                })
+              ).unwrap();
+              dispatch(fetchTrainingPlans(athleteId));
+            } catch (fallbackErr: unknown) {
+              const message =
+                typeof fallbackErr === "string"
+                  ? fallbackErr
+                  : typeof err === "string"
+                    ? err
+                    : "Exercise reordering failed.";
+              toast.error(message);
+              // Re-fetch to restore state
+              dispatch(fetchTrainingPlans(athleteId));
+            }
           });
       }
     }
